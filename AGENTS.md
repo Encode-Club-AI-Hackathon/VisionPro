@@ -1,11 +1,5 @@
 # Agent Guidelines for VisionPro
 
-## Before Writing Any Code
-
-1. Read the file you're modifying first. The codebase has been heavily iterated and files may differ from what you expect.
-2. Check the system reminders in the conversation — they contain the latest file contents when the user has made manual edits.
-3. Run `bunx tsc --noEmit` after every change to catch type errors.
-
 ## Expo SDK 54 Constraints
 
 This project runs on **Expo SDK 54** (not the latest) because the iOS Expo Go app only supports SDK 54. Do not:
@@ -19,32 +13,32 @@ If you need to check an Expo API, read the type definitions in `node_modules/exp
 
 The speech service (`src/services/speech.ts`) is the most critical piece of the app. Follow these rules:
 
-1. **Never fire-and-forget speech.** If you call `speechService.speakInfo()` etc., understand that it may be dropped if the queue is full or the text is a duplicate.
-2. **Urgent messages interrupt.** `speakImmediate()` and `speakWarning()` will stop current speech. Only use for genuinely urgent content.
+1. **Never fire-and-forget speech.** If you call `speechService.speakInfo()` etc., understand that it may be dropped if the queue is full or the text is a duplicate. `speakInfo()` is also dropped within 2 seconds of the last one.
+2. **Urgent messages interrupt.** `speakImmediate()` stops current speech, so only use it for genuinely urgent content. `speakWarning()` waits its turn in the queue.
 3. **Navigation text is rate-limited.** The same navigation text won't repeat within 5 seconds. Don't try to work around this.
 4. **Gestures clear the queue.** The gesture handler in `useBlindNavController.ts` calls `clearQueue()` + `interrupt()` before every gesture action. Any speech you queued may be wiped.
-5. **After recording audio, you must reset the audio mode** (`allowsRecordingIOS: false`) or TTS will be silent.
+5. **After recording audio, you must reset the audio mode** (`allowsRecording: false` in `expo-audio`) or TTS will be silent.
 
 ## Hazard Detection Rules
 
-The hazard detection system (`useHazardDetection.ts` + `gemini.ts`) runs on a fixed 5-second interval:
+The hazard detection system (`useHazardDetection.ts` + `gemini.ts`) runs on a fixed 3.5-second interval:
 
 1. **Do not make it wait for TTS.** The scan loop is intentionally decoupled from speech.
-2. **Do not remove the `isAnalyzing` guard.** It prevents overlapping Gemini calls if a response takes longer than 5 seconds.
+2. **Do not remove the `isAnalyzing` guard.** It prevents overlapping Gemini calls if a response takes longer than the interval.
 3. **Camera capture failures are expected.** The camera can be busy. Silently skip, never throw.
-4. **The Gemini prompt is carefully tuned.** It only asks for immediate, actionable hazards — no scenery, no distant objects, no parked cars. Don't add "info" severity back to the prompt.
-5. **Tag-based dedup** — Gemini returns a `tag` field (e.g., `stairs_ahead`) used for 30-second dedup. The description text is NOT used for matching because Gemini rephrases it differently each frame.
+4. **The Gemini prompt is carefully tuned.** It asks for two severities, `critical` and `warning`, and leaves out scenery, distant objects and parked cars well off the path. Don't add "info" severity back to the prompt.
+5. **Tag-based dedup** — Gemini returns a `tag` field (e.g., `stairs_ahead`) used for 10-second dedup in `MainScreen.tsx`. The description text is NOT used for matching because Gemini rephrases it differently each frame.
 
 ## Navigation Rules
 
 The navigation system (`useNavigation.ts` + `navigation.ts`) is complex. Key things to know:
 
 1. **Mutable state lives in refs**, not `useState`. This is intentional — `watchPositionAsync` callbacks would capture stale state otherwise.
-2. **`startNavigationRef`** breaks the circular dependency between `startNavigation` and `handleLocationUpdate` (rerouting needs to call startNavigation).
+2. **Rerouting is never automatic.** Going off route sets `pendingReroute` and tells the user; their double tap calls `confirmReroute()`, which starts navigation again.
 3. **`navGenRef`** is a generation counter that prevents race conditions when multiple `startNavigation` calls overlap.
 4. **Wrong-way detection** uses a scoring system with smoothed travel bearing computed from position history. Don't simplify this to raw GPS heading — it's too noisy.
 5. **Step advancement** uses both waypoint proximity AND polyline progress for robustness.
-6. **OSRM is the routing backend** (free, no API key). Don't replace with a paid service without asking.
+6. **Google Directions is the routing backend** (`EXPO_PUBLIC_GOOGLE_MAPS_API_KEY`, walking mode). Don't switch to another paid service without asking.
 
 ## Gesture System Rules
 
